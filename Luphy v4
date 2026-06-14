@@ -1,0 +1,805 @@
+--[[
+    LUFFY SPAM – COMPLETE EDITION
+    Works in Brookhaven. Features: custom message, theme changer, 7.5s default, stop button, notifications.
+]]
+
+-- ================= SAFE EXECUTOR CHECK =================
+local function getExecutorName()
+    if identifyexecutor then return identifyexecutor() end
+    if getexecutorname then return getexecutorname() end
+    return nil
+end
+
+local executor = getExecutorName()
+if not executor or string.lower(tostring(executor)) ~= "delta" then
+    local warningGui = Instance.new("ScreenGui")
+    warningGui.Name = "DeltaWarning"
+    warningGui.Parent = game:GetService("CoreGui")
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 300, 0, 60)
+    frame.Position = UDim2.new(0.5, -150, 0, 20)
+    frame.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+    frame.BorderSizePixel = 0
+    frame.Parent = warningGui
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 1, 0)
+    label.BackgroundTransparency = 1
+    label.Text = "This script only works on Delta Executor!"
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.TextSize = 14
+    label.Font = Enum.Font.GothamBold
+    label.Parent = frame
+    task.delay(5, function() if warningGui then warningGui:Destroy() end end)
+    return
+end
+
+-- ================= SERVICES =================
+local Players = game:GetService("Players")
+local TextChatService = game:GetService("TextChatService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local VirtualUser = game:GetService("VirtualUser")
+
+local LocalPlayer = Players.LocalPlayer
+local spamConnection = nil
+local isSpamming = false
+local spamInterval = 7.5
+local hyperMode = false
+local antiBanEnabled = true
+local messageCount = 0
+local currentSeparatorLine = string.rep("_", 50)
+
+-- Custom message mode
+local useCustomMessage = false
+local customMessageText = "TM× MEH LUFFY PAPAJI"
+
+-- ================= NOTIFICATION FUNCTION =================
+local function showNotification(message, isError)
+    print("[LUFFY SPAM] " .. message)
+    local ScreenGui = game:GetService("CoreGui"):FindFirstChild("LuffySpamUI")
+    if not ScreenGui then return end
+    local toast = Instance.new("Frame")
+    toast.Size = UDim2.new(0, 300, 0, 40)
+    toast.Position = UDim2.new(0.5, -150, 0, 100)
+    toast.BackgroundColor3 = isError and Color3.fromRGB(200, 50, 50) or Color3.fromRGB(30, 30, 40)
+    toast.BorderSizePixel = 0
+    toast.BackgroundTransparency = 0.2
+    toast.Parent = ScreenGui
+    Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 8)
+    Instance.new("UIStroke", toast).Color = isError and Color3.fromRGB(255, 100, 100) or Color3.fromRGB(100, 255, 100)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 1, 0)
+    label.BackgroundTransparency = 1
+    label.Text = message
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.TextSize = 14
+    label.Font = Enum.Font.GothamBold
+    label.Parent = toast
+    toast.BackgroundTransparency = 0.2
+    local startPos = toast.Position
+    toast.Position = UDim2.new(0.5, -150, 0, 80)
+    TweenService:Create(toast, TweenInfo.new(0.3, Enum.EasingStyle.Quad), {Position = startPos}):Play()
+    task.wait(3)
+    TweenService:Create(toast, TweenInfo.new(0.3, Enum.EasingStyle.Quad), {BackgroundTransparency = 1}):Play()
+    TweenService:Create(label, TweenInfo.new(0.3), {TextTransparency = 1}):Play()
+    task.wait(0.3)
+    toast:Destroy()
+end
+
+-- ================= ANTI-BAN FUNCTIONS =================
+local function obfuscateMessagePart(msg)
+    if not antiBanEnabled then return msg end
+    if math.random(1, 5) == 1 then
+        local invisibleChars = {"", "‍", "‌", "‎", "‏"}
+        local pos = math.random(2, #msg - 1)
+        msg = msg:sub(1, pos) .. invisibleChars[math.random(#invisibleChars)] .. msg:sub(pos + 1)
+    end
+    if math.random(1, 8) == 1 then
+        msg = msg:gsub(" ", string.rep(" ", math.random(1, 3)))
+    end
+    return msg
+end
+
+local chatMethods = {"remote", "textchannel", "legacy"}
+local lastMethod = nil
+local customChatRemote = nil
+
+local function findChatRemote()
+    for _, v in ipairs(game:GetDescendants()) do
+        if v:IsA("RemoteEvent") and (v.Name == "SayMessageRequest" or v.Name == "ChatMessage") then
+            return v
+        end
+    end
+    return nil
+end
+customChatRemote = findChatRemote()
+
+local function sendMessageRaw(text)
+    if customChatRemote then
+        customChatRemote:FireServer(text, "All")
+        return
+    end
+    if TextChatService and TextChatService.TextChannels and TextChatService.TextChannels.RBXGeneral then
+        local channel = TextChatService.TextChannels.RBXGeneral
+        if channel then
+            pcall(function() channel:SendAsync(text) end)
+            return
+        end
+    end
+    pcall(function() TextChatService.OnIncomingMessage:FireServer(text, "All") end)
+end
+
+local function sendMessageAntiBan(separator, message)
+    local obfuscatedMsg = obfuscateMessagePart(message)
+    local fullText = separator .. " " .. obfuscatedMsg
+    messageCount = messageCount + 1
+    local method = chatMethods[math.random(1, #chatMethods)]
+    
+    if customChatRemote and (method == "remote" or lastMethod == nil) then
+        customChatRemote:FireServer(fullText, "All")
+    elseif TextChatService and TextChatService.TextChannels and TextChatService.TextChannels.RBXGeneral then
+        local channel = TextChatService.TextChannels.RBXGeneral
+        if channel then
+            pcall(function() channel:SendAsync(fullText) end)
+        end
+    else
+        pcall(function() TextChatService.OnIncomingMessage:FireServer(fullText, "All") end)
+    end
+    lastMethod = method
+end
+
+local antiKickConnection = nil
+local function startAntiKick()
+    if antiKickConnection then return end
+    antiKickConnection = RunService.Heartbeat:Connect(function()
+        if not isSpamming then return end
+        if math.random(1, 30) == 1 then
+            local pos = UserInputService:GetMouseLocation()
+            local randomOffset = Vector2.new(math.random(-5, 5), math.random(-5, 5))
+            pcall(function()
+                VirtualUser:ClickButton(Vector2.new(pos.X + randomOffset.X, pos.Y + randomOffset.Y))
+            end)
+        end
+    end)
+end
+
+local function stopAntiKick()
+    if antiKickConnection then
+        antiKickConnection:Disconnect()
+        antiKickConnection = nil
+    end
+end
+
+local function getRandomDelay()
+    return spamInterval + (math.random(0, 50) / 100)
+end
+
+local function clearChatLog()
+    if not antiBanEnabled then return end
+    if messageCount % 50 == 0 then
+        pcall(function()
+            for i = 1, 20 do print(string.rep("\n", 100)) end
+        end)
+    end
+end
+
+local function setupAntiBanListeners()
+    LocalPlayer.OnTeleport:Connect(function()
+        if isSpamming then
+            task.wait(2)
+            if spamConnection then
+                spamConnection:Disconnect()
+                spamConnection = nil
+                isSpamming = false
+            end
+        end
+    end)
+    LocalPlayer:GetPropertyChangedSignal("Parent"):Connect(function()
+        if LocalPlayer.Parent == nil then
+            isSpamming = false
+            if spamConnection then
+                spamConnection:Disconnect()
+                spamConnection = nil
+            end
+        end
+    end)
+end
+
+-- ================= MESSAGE LISTS =================
+local normalMessages = {
+    "TM× MEH LUFFY PAPAJI","TM× MEH DEDK PAPAJI","TM× MEH PRABHU PAPAJI","TM× MEH V1CT0R CLAN",
+    "V1CT0R CLAN ON TOP👑","V1CT0R KO H8 DEGA?😡","TM× MEH RAGE👹","TMK× MEH NIXY😖",
+    "TMK× MEH OXR😝","TMK× MEH TABLE😗","TMK× MEH RENUX😋","TMK× MEH ORION🤡",
+    "TMK× MEH NITRO🌚","TMK× MEH GUN✨","TMK× MEH PRABHU😈","TMK× MEH LEVI 🤫",
+    "TMK× MEH TRAIN😇","TMKx SCRIPT BY LUFFY PAPA~🥵🤫","TMK× MEH DESI GAM3R",
+    "TMK× MEH AJJU BHAI","TMK× LEAVE MARDE🤙","TMK× CQ☠️","TMK× SAY LUFFY & DESK PAPA😎",
+    "TMK× GAM3R FLEET✨","TMK× FOOTBALL😝","TMKx SP1D3RMAN🕸️","TMKx IRON MAN😎",
+    "TMK PHYS1CS🤯","TMKx MATHEMATICS 😏🤙","TMKx Dosa with sambhar 🫶","TMKx OB1 🫡",
+    "TMKx ANnniexRohan🤟","TMKx ASHU Di 👹","🤫","TMKx NEWTON'S LAW 🫡",
+    "TMKx RAINBOW 🌈","TMKx R0NALDO 🤙🤫","TMKx MR. BEAST 🙂","TMKx CHOCOLATE 🍫",
+    "TMKx SH1NCHAN 🫡","TMKx ANIME 😎","TMKx PENIWISE 🌚","TMKx DREAM 😈",
+    "TMK× Rasmalai🤙","TMK× THOR⚡","TMK× MODI Ji🤫","TMK× LEWIS😈",
+    "TMK× INDIA🇮🇳","TMK× NEMAR JR.🇧🇷","TMK× FREE FIRE🤘","TMK× ISHOWSPEED🐶",
+    "TMK× KARTIK😌","TMK× BLACK WHOLE⚫","TMK×ROLEX😈","TMK× AAYU😗",
+    "TMK× SKIBIDI TOILET💀","TMK× RAISTAR🤩","TMK× USAN BOLT ⚡","TMK×LOUD SPEAKER✨",
+    "TMK× RCB🤟🤙","TMK× TALWINDAR🥵","TMK× 676️⃣7️⃣","TMK× JAMES BOND😗",
+    "TMK× DIVINE🤧","TMK× NASA🚀","TMK× TITANIC⛴️","TMK× HALDIRAM🤣","TMK× SIGMA BOY🤙",
+    "TMK× BEAST MODE 🦍","TMK× GODZILLA 🦖","TMK× KING KONG 🦍","TMK× BATMAN 🦇",
+    "TMK× SUPERMAN 🦸","TMK× FLASH ⚡","TMK× AQUAMAN 🌊","TMK× CYBORG 🤖",
+    "TMK× WONDER WOMAN 👸","TMK× JOKER 🤡","TMK× HARLEY QUINN 🔨","TMK× DEADPOOL 🔫",
+    "TMK× WOLVERINE 🦴","TMK× HULK 💚","TMK× THANOS ✨","TMK× LOKI 🎭",
+    "TMK× VISION 🔮","TMK× SCARLET WITCH 🔴","TMK× SPIDERMAN 2099 🕸️","TMK× VENOM 🖤",
+    "TMK× CARNAGE ❤️","TMK× MORBIUS 🦇","TMK× KRAVEN 🦁","TMK× MILES MORALES ⚡",
+    "TMK× GHOST RIDER 🔥","TMK× PUNISHER 💀","TMK× DAREDEVIL 👨‍🦯","TMK× ELEKTRA 🗡️",
+    "TMK× BLADE 🩸","TMK× MOON KNIGHT 🌙"
+}
+
+local roastMessages = {
+    "UR SO BROKE U CHECK THE PRICE TAG ON FREE SAMPLES 💀",
+    "UR FAMILY TREE IS A CIRCLE 🔄",
+    "U LOOK LIKE U WERE DRAWN WITH A BROKEN PENCIL ✏️",
+    "UR BRAIN IS LIKE INTERNET EXPLORER – SLOW AND OUTDATED 🕸️",
+    "I'D AGREE WITH U BUT THEN WE'D BOTH BE WRONG 🤡",
+    "U HAVE THE CHARISMA OF A WET CARDBOARD BOX 📦",
+    "UR LIFE SHOULD HAVE A WARNING: MAY CAUSE BOREDOM ⚠️",
+    "U R THE REASON THEY PUT INSTRUCTIONS ON SHAMPOO 🧴",
+    "IF U WERE ANY MORE DENSE, YOU'D COLLAPSE INTO A BLACK HOLE ⚫",
+    "UR OPINION IS LIKE A BROKEN PENCIL – POINTLESS ✏️",
+    "U R LIVING PROOF THAT EVOLUTION CAN GO BACKWARDS 🐒",
+    "I'VE SEEN PUMPKINS WITH MORE PERSONALITY THAN U 🎃",
+    "U R NOT STUPID, U JUST HAVE BAD LUCK THINKING 🤔",
+    "UR SECRETS ARE SAFE WITH ME – I DON'T LISTEN ANYWAY 👂",
+    "U HAVE THE FACE THAT MAKES CLOCKS STOP 🕰️",
+    "U R LIKE A CLOUD – WHEN U DISAPPEAR, IT'S A BEAUTIFUL DAY ☀️",
+    "I'D CALL U A TOOL, BUT EVEN TOOLS HAVE USES 🔧",
+    "U R PROOF THAT GOD HAS A SENSE OF HUMOR 😇",
+    "UR IQ IS LOWER THAN ROOM TEMPERATURE 🌡️",
+    "U HAVE THE SOCIAL SKILLS OF A TROJAN VIRUS 🦠",
+    "U ARE THE HUMAN EQUIVALENT OF A PARTICIPATION TROPHY 🏆",
+    "UR MOM SAID THE ONLY REASON U WERE BORN IS BECAUSE SHE WANTED A BABY, NOT A KID 🍼",
+    "U ARE THE REASON THE WORD 'MEH' WAS INVENTED 😑",
+    "UR COMEBACKS ARE LIKE THE BIBLE – OLD AND MISUNDERSTOOD 📖",
+    "I'VE SEEN BETTER INSULTS FROM A BROKEN TOASTER 🍞",
+    "U R THE REASON DARWIN AWARDS EXIST 🏅",
+    "UR FACE COULD STOP A CLOCK AND MAKE IT RUN BACKWARDS ⏰",
+    "U HAVE THE APPEAL OF A WET SOCK 🧦",
+    "I WOULD TELL U TO GO OUTSIDE, BUT THE TREES DON'T DESERVE THAT 🌲",
+    "U R A REMINDER THAT NOT EVERYONE CAN BE SPECIAL 🌟",
+    "EVEN A BLIND SQUIRREL FINDS A NUT SOMETIMES – BUT NOT U 🐿️",
+    "U HAVE THE WIT OF A SPOON AND THE CHARM OF A DOORNAIL 🥄",
+    "U R WHY THE TERM 'NPC' WAS INVENTED 🎮",
+    "U COULDN'T HIT THE BROADSIDE OF A BARN WITH A BASEBALL BAT ⚾",
+    "UR VOICE COULD MAKE A SIREN JEALOUS 🚨"
+}
+
+local allMessages = {}
+for _, v in ipairs(normalMessages) do table.insert(allMessages, v) end
+for _, v in ipairs(roastMessages) do table.insert(allMessages, v) end
+
+local lastMessage = nil
+local function getRandomMessageAntiBan()
+    if useCustomMessage then
+        return customMessageText
+    end
+    
+    local msg
+    repeat
+        if hyperMode then
+            msg = roastMessages[math.random(1, #roastMessages)]
+        else
+            msg = allMessages[math.random(1, #allMessages)]
+        end
+    until msg ~= lastMessage or #allMessages == 1
+    lastMessage = msg
+    if antiBanEnabled and math.random(1, 6) == 1 then
+        local extraEmojis = {" 💀", " 🔥", " 😈", " 👑", " 💪", " 🚀", " ⚡", " 🎯"}
+        msg = msg .. extraEmojis[math.random(#extraEmojis)]
+    end
+    return msg
+end
+
+-- ================= SPAM LOOP =================
+local function startSpamming()
+    if isSpamming then 
+        showNotification("Already spamming!", true)
+        return 
+    end
+    isSpamming = true
+    startAntiKick()
+    showNotification("Luffy Spammer Started ⚡", false)
+    task.wait(getRandomDelay())
+    spamConnection = RunService.Heartbeat:Connect(function()
+        if not isSpamming then return end
+        local lastSend = spamConnection.lastSend or 0
+        local now = tick()
+        if now - lastSend >= spamInterval then
+            spamConnection.lastSend = now
+            local msg = getRandomMessageAntiBan()
+            sendMessageAntiBan(currentSeparatorLine, msg)
+            clearChatLog()
+        end
+    end)
+    spamConnection.lastSend = 0
+end
+
+local function stopSpamming()
+    if not isSpamming then 
+        showNotification("Spammer is not running", true)
+        return 
+    end
+    isSpamming = false
+    if spamConnection then
+        spamConnection:Disconnect()
+        spamConnection = nil
+    end
+    stopAntiKick()
+    showNotification("Luffy Spammer Stopped 🛑", false)
+end
+
+-- ================= THEMES =================
+local themes = {
+    Dark = { bg = Color3.fromHex("#0A0A0A"), accent = Color3.fromRGB(150,150,255), buttonBg = Color3.fromHex("#1A1A1A"), text = Color3.fromRGB(255,255,255), sliderBg = Color3.fromRGB(60,60,60), sliderFill = Color3.fromRGB(0,200,0) },
+    Light = { bg = Color3.fromRGB(240,240,240), accent = Color3.fromRGB(100,100,200), buttonBg = Color3.fromRGB(220,220,220), text = Color3.fromRGB(0,0,0), sliderBg = Color3.fromRGB(180,180,180), sliderFill = Color3.fromRGB(0,150,0) },
+    Blue = { bg = Color3.fromRGB(10,30,50), accent = Color3.fromRGB(80,150,255), buttonBg = Color3.fromRGB(20,50,80), text = Color3.fromRGB(200,220,255), sliderBg = Color3.fromRGB(40,70,100), sliderFill = Color3.fromRGB(80,200,255) },
+    Red = { bg = Color3.fromRGB(40,10,10), accent = Color3.fromRGB(255,80,80), buttonBg = Color3.fromRGB(70,20,20), text = Color3.fromRGB(255,200,200), sliderBg = Color3.fromRGB(90,40,40), sliderFill = Color3.fromRGB(255,100,100) },
+    Purple = { bg = Color3.fromRGB(25,10,40), accent = Color3.fromRGB(180,100,255), buttonBg = Color3.fromRGB(45,20,70), text = Color3.fromRGB(220,200,255), sliderBg = Color3.fromRGB(65,40,90), sliderFill = Color3.fromRGB(180,100,255) },
+    Green = { bg = Color3.fromRGB(10,30,15), accent = Color3.fromRGB(80,255,100), buttonBg = Color3.fromRGB(20,60,25), text = Color3.fromRGB(200,255,200), sliderBg = Color3.fromRGB(40,80,45), sliderFill = Color3.fromRGB(80,255,100) },
+}
+local currentTheme = "Dark"
+
+-- ================= UI BUILDING =================
+local MainPanel, TitleLabel, boxUnderscore, boxAt, boxEqual, boxLuffy, startBtn, stopBtn, slider, fill, intervalLabel, hyperToggle, hyperLabel, antiBanLabel, themeButtons
+local customMessageBox, modeToggleBtn
+
+local function applyTheme(themeName)
+    local theme = themes[themeName]
+    if not theme then return end
+    currentTheme = themeName
+    if MainPanel then MainPanel.BackgroundColor3 = theme.bg; if MainPanel.UIStroke then MainPanel.UIStroke.Color = theme.accent end end
+    if TitleLabel then TitleLabel.TextColor3 = theme.text end
+    for _, box in ipairs({boxUnderscore, boxAt, boxEqual, boxLuffy}) do
+        if box then box.BackgroundColor3 = theme.buttonBg; box.TextColor3 = theme.text; if box.UIStroke then box.UIStroke.Color = theme.accent end end
+    end
+    if startBtn then startBtn.BackgroundColor3 = Color3.fromRGB(0,150,0); startBtn.TextColor3 = theme.text end
+    if stopBtn then stopBtn.BackgroundColor3 = Color3.fromRGB(150,0,0); stopBtn.TextColor3 = theme.text end
+    if slider then slider.BackgroundColor3 = theme.sliderBg end
+    if fill then fill.BackgroundColor3 = theme.sliderFill end
+    if intervalLabel then intervalLabel.TextColor3 = theme.text end
+    if hyperToggle then hyperToggle.BackgroundColor3 = hyperMode and Color3.fromRGB(200,50,50) or theme.buttonBg; hyperToggle.TextColor3 = theme.text end
+    if hyperLabel then hyperLabel.TextColor3 = theme.accent end
+    if antiBanLabel then antiBanLabel.TextColor3 = theme.accent end
+    if customMessageBox then customMessageBox.BackgroundColor3 = theme.buttonBg; customMessageBox.TextColor3 = theme.text end
+    if modeToggleBtn then modeToggleBtn.BackgroundColor3 = useCustomMessage and Color3.fromRGB(0,120,200) or theme.buttonBg; modeToggleBtn.TextColor3 = theme.text end
+    if themeButtons then
+        for _, btn in ipairs(themeButtons) do
+            local name = btn.Text
+            if themes[name] then btn.BackgroundColor3 = themes[name].buttonBg; btn.TextColor3 = themes[name].text end
+        end
+    end
+end
+
+local function createUI()
+    local ScreenGui = Instance.new("ScreenGui")
+    ScreenGui.Name = "LuffySpamUI"
+    ScreenGui.ResetOnSpawn = false
+    ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    ScreenGui.Parent = CoreGui
+
+    -- Toggle button (Gojo icon)
+    local ToggleButton = Instance.new("ImageButton")
+    ToggleButton.Size = UDim2.new(0,55,0,55)
+    ToggleButton.Position = UDim2.new(0.5,0,0.5,0)
+    ToggleButton.AnchorPoint = Vector2.new(0.5,0.5)
+    ToggleButton.BackgroundColor3 = Color3.fromRGB(20,20,30)
+    ToggleButton.BorderSizePixel = 0
+    ToggleButton.Image = "rbxassetid://12928541117"
+    ToggleButton.ScaleType = Enum.ScaleType.Fit
+    ToggleButton.AutoButtonColor = false
+    ToggleButton.Parent = ScreenGui
+    Instance.new("UICorner", ToggleButton).CornerRadius = UDim.new(1,0)
+    local ToggleStroke = Instance.new("UIStroke", ToggleButton)
+    ToggleStroke.Color = Color3.fromRGB(150,150,255)
+    ToggleStroke.Thickness = 2
+
+    -- Icon drag
+    local iconDragStart, iconStartPos, draggingIcon = nil, nil, false
+    ToggleButton.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            iconDragStart = input.Position
+            iconStartPos = ToggleButton.Position
+            draggingIcon = true
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then draggingIcon = false end
+            end)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if draggingIcon and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - iconDragStart
+            ToggleButton.Position = UDim2.new(iconStartPos.X.Scale, iconStartPos.X.Offset + delta.X, iconStartPos.Y.Scale, iconStartPos.Y.Offset + delta.Y)
+        end
+    end)
+    ToggleButton.MouseEnter:Connect(function()
+        TweenService:Create(ToggleButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(40,40,60)}):Play()
+        TweenService:Create(ToggleStroke, TweenInfo.new(0.2), {Color = Color3.fromRGB(255,200,100), Thickness = 3}):Play()
+        TweenService:Create(ToggleButton, TweenInfo.new(0.15), {Size = UDim2.new(0,60,0,60)}):Play()
+    end)
+    ToggleButton.MouseLeave:Connect(function()
+        TweenService:Create(ToggleButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(20,20,30)}):Play()
+        TweenService:Create(ToggleStroke, TweenInfo.new(0.2), {Color = Color3.fromRGB(150,150,255), Thickness = 2}):Play()
+        TweenService:Create(ToggleButton, TweenInfo.new(0.15), {Size = UDim2.new(0,55,0,55)}):Play()
+    end)
+
+    -- Main Panel
+    MainPanel = Instance.new("Frame")
+    MainPanel.Size = UDim2.new(0, 500, 0, 750)
+    MainPanel.Position = UDim2.new(0.5,0,0.5,0)
+    MainPanel.AnchorPoint = Vector2.new(0.5,0.5)
+    MainPanel.BackgroundColor3 = Color3.fromHex("#0A0A0A")
+    MainPanel.BorderSizePixel = 0
+    MainPanel.ClipsDescendants = true
+    MainPanel.Visible = false
+    MainPanel.Parent = ScreenGui
+    Instance.new("UICorner", MainPanel).CornerRadius = UDim.new(0,16)
+    Instance.new("UIStroke", MainPanel).Color = Color3.fromRGB(60,60,60)
+
+    ToggleButton.MouseButton1Click:Connect(function() MainPanel.Visible = not MainPanel.Visible end)
+
+    -- Panel dragging
+    local dragStart, panelStart, dragging = nil, nil, false
+    local function isInteractive(gui)
+        if not gui then return false end
+        if gui:IsA("TextButton") or gui:IsA("ImageButton") or gui:IsA("TextBox") then return true end
+        local p = gui.Parent
+        while p do
+            if p:IsA("TextButton") or p:IsA("ImageButton") or p:IsA("TextBox") then return true end
+            p = p.Parent
+        end
+        return false
+    end
+    MainPanel.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            if not isInteractive(UserInputService:GetFocusedTextBox()) then
+                dragStart = input.Position
+                panelStart = MainPanel.Position
+                dragging = true
+                input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then dragging = false end
+                end)
+            end
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            MainPanel.Position = UDim2.new(panelStart.X.Scale, panelStart.X.Offset + delta.X, panelStart.Y.Scale, panelStart.Y.Offset + delta.Y)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function() dragging = false end)
+
+    -- Reset button
+    local ResetButton = Instance.new("TextButton")
+    ResetButton.Size = UDim2.new(0,30,0,30)
+    ResetButton.Position = UDim2.new(1,-45,0,10)
+    ResetButton.AnchorPoint = Vector2.new(1,0)
+    ResetButton.BackgroundColor3 = Color3.fromHex("#1A1A1A")
+    ResetButton.BorderSizePixel = 0
+    ResetButton.Text = "↺"
+    ResetButton.TextColor3 = Color3.fromRGB(255,255,255)
+    ResetButton.TextSize = 20
+    ResetButton.Font = Enum.Font.GothamBold
+    ResetButton.AutoButtonColor = false
+    ResetButton.Parent = MainPanel
+    Instance.new("UICorner", ResetButton).CornerRadius = UDim.new(0,15)
+    ResetButton.MouseButton1Click:Connect(function() MainPanel.Position = UDim2.new(0.5,0,0.5,0) end)
+
+    -- Title
+    TitleLabel = Instance.new("TextLabel")
+    TitleLabel.Size = UDim2.new(1,-40,0,50)
+    TitleLabel.Position = UDim2.new(0,20,0,15)
+    TitleLabel.BackgroundTransparency = 1
+    TitleLabel.Text = "LUFFY SPAM"
+    TitleLabel.TextColor3 = Color3.fromRGB(255,255,255)
+    TitleLabel.TextSize = 28
+    TitleLabel.Font = Enum.Font.GothamBlack
+    TitleLabel.TextStrokeTransparency = 0.7
+    TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    TitleLabel.Parent = MainPanel
+
+    -- Separator boxes
+    local boxFrame = Instance.new("Frame")
+    boxFrame.Size = UDim2.new(1,-40,0,40)
+    boxFrame.Position = UDim2.new(0,20,0,70)
+    boxFrame.BackgroundTransparency = 1
+    boxFrame.Parent = MainPanel
+    local function createBox(parent, text, xPos)
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(0.22,-5,1,0)
+        btn.Position = UDim2.new(xPos,0,0,0)
+        btn.BackgroundColor3 = Color3.fromHex("#1A1A1A")
+        btn.BorderSizePixel = 0
+        btn.Text = text
+        btn.TextColor3 = Color3.fromRGB(255,255,255)
+        btn.TextSize = (text == "Luffy") and 16 or 24
+        btn.Font = Enum.Font.GothamBold
+        btn.AutoButtonColor = false
+        btn.Parent = parent
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0,8)
+        Instance.new("UIStroke", btn).Color = Color3.fromRGB(80,80,80)
+        return btn
+    end
+    boxUnderscore = createBox(boxFrame, "_", 0)
+    boxAt = createBox(boxFrame, "@", 0.26)
+    boxEqual = createBox(boxFrame, "=", 0.52)
+    boxLuffy = createBox(boxFrame, "Luffy", 0.78)
+    local function boxEnter(box, color)
+        TweenService:Create(box, TweenInfo.new(0.2), {BackgroundColor3 = color}):Play()
+        TweenService:Create(box.UIStroke, TweenInfo.new(0.2), {Color = Color3.fromRGB(255,200,100), Thickness = 2}):Play()
+    end
+    local function boxLeave(box)
+        local theme = themes[currentTheme]
+        TweenService:Create(box, TweenInfo.new(0.2), {BackgroundColor3 = theme.buttonBg}):Play()
+        TweenService:Create(box.UIStroke, TweenInfo.new(0.2), {Color = theme.accent, Thickness = 1}):Play()
+    end
+    boxUnderscore.MouseEnter:Connect(function() boxEnter(boxUnderscore, Color3.fromRGB(80,80,150)) end)
+    boxUnderscore.MouseLeave:Connect(function() boxLeave(boxUnderscore) end)
+    boxAt.MouseEnter:Connect(function() boxEnter(boxAt, Color3.fromRGB(150,80,80)) end)
+    boxAt.MouseLeave:Connect(function() boxLeave(boxAt) end)
+    boxEqual.MouseEnter:Connect(function() boxEnter(boxEqual, Color3.fromRGB(80,150,80)) end)
+    boxEqual.MouseLeave:Connect(function() boxLeave(boxEqual) end)
+    boxLuffy.MouseEnter:Connect(function() boxEnter(boxLuffy, Color3.fromRGB(200,120,40)) end)
+    boxLuffy.MouseLeave:Connect(function() boxLeave(boxLuffy) end)
+    local function setSeparator(symbol)
+        if symbol == "Luffy" then currentSeparatorLine = "Luffy" else currentSeparatorLine = string.rep(symbol, 50) end
+    end
+    boxUnderscore.MouseButton1Click:Connect(function() setSeparator("_") end)
+    boxAt.MouseButton1Click:Connect(function() setSeparator("@") end)
+    boxEqual.MouseButton1Click:Connect(function() setSeparator("=") end)
+    boxLuffy.MouseButton1Click:Connect(function() setSeparator("Luffy") end)
+
+    -- Start/Stop buttons
+    local buttonFrame = Instance.new("Frame")
+    buttonFrame.Size = UDim2.new(1,-40,0,50)
+    buttonFrame.Position = UDim2.new(0,20,0,130)
+    buttonFrame.BackgroundTransparency = 1
+    buttonFrame.Parent = MainPanel
+    startBtn = Instance.new("TextButton")
+    startBtn.Size = UDim2.new(0.45,-10,1,0)
+    startBtn.Position = UDim2.new(0,0,0,0)
+    startBtn.BackgroundColor3 = Color3.fromRGB(0,150,0)
+    startBtn.BorderSizePixel = 0
+    startBtn.Text = "START SPAM"
+    startBtn.TextColor3 = Color3.fromRGB(255,255,255)
+    startBtn.TextSize = 20
+    startBtn.Font = Enum.Font.GothamBold
+    startBtn.Parent = buttonFrame
+    Instance.new("UICorner", startBtn).CornerRadius = UDim.new(0,8)
+    stopBtn = Instance.new("TextButton")
+    stopBtn.Size = UDim2.new(0.45,-10,1,0)
+    stopBtn.Position = UDim2.new(0.55,0,0,0)
+    stopBtn.BackgroundColor3 = Color3.fromRGB(150,0,0)
+    stopBtn.BorderSizePixel = 0
+    stopBtn.Text = "STOP SPAM"
+    stopBtn.TextColor3 = Color3.fromRGB(255,255,255)
+    stopBtn.TextSize = 20
+    stopBtn.Font = Enum.Font.GothamBold
+    stopBtn.Parent = buttonFrame
+    Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0,8)
+    startBtn.MouseButton1Click:Connect(startSpamming)
+    stopBtn.MouseButton1Click:Connect(stopSpamming)
+
+    -- Interval slider
+    local sliderFrame = Instance.new("Frame")
+    sliderFrame.Size = UDim2.new(1,-40,0,60)
+    sliderFrame.Position = UDim2.new(0,20,0,200)
+    sliderFrame.BackgroundTransparency = 1
+    sliderFrame.Parent = MainPanel
+    intervalLabel = Instance.new("TextLabel")
+    intervalLabel.Size = UDim2.new(1,0,0,25)
+    intervalLabel.Position = UDim2.new(0,0,0,0)
+    intervalLabel.BackgroundTransparency = 1
+    intervalLabel.Text = "Interval: 7.5 seconds"
+    intervalLabel.TextColor3 = Color3.fromRGB(200,200,200)
+    intervalLabel.TextSize = 16
+    intervalLabel.Font = Enum.Font.Gotham
+    intervalLabel.TextXAlignment = Enum.TextXAlignment.Left
+    intervalLabel.Parent = sliderFrame
+    slider = Instance.new("Frame")
+    slider.Size = UDim2.new(1,0,0,6)
+    slider.Position = UDim2.new(0,0,0,30)
+    slider.BackgroundColor3 = Color3.fromRGB(60,60,60)
+    slider.BorderSizePixel = 0
+    slider.Parent = sliderFrame
+    Instance.new("UICorner", slider).CornerRadius = UDim.new(1,0)
+    fill = Instance.new("Frame")
+    fill.Size = UDim2.new((spamInterval-5)/5,0,1,0)
+    fill.BackgroundColor3 = Color3.fromRGB(0,200,0)
+    fill.BorderSizePixel = 0
+    fill.Parent = slider
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(1,0)
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0,16,0,16)
+    knob.Position = UDim2.new((spamInterval-5)/5,-8,0.5,-8)
+    knob.AnchorPoint = Vector2.new(0,0.5)
+    knob.BackgroundColor3 = Color3.fromRGB(255,255,255)
+    knob.BorderSizePixel = 0
+    knob.Parent = slider
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1,0)
+    local function updateSlider(value)
+        value = math.clamp(value,5,10)
+        spamInterval = value
+        intervalLabel.Text = string.format("Interval: %.1f seconds", spamInterval)
+        local percent = (spamInterval-5)/5
+        fill:TweenSize(UDim2.new(percent,0,1,0), "Out", "Quad", 0.1, true)
+        knob:TweenPosition(UDim2.new(percent,-8,0.5,-8), "Out", "Quad", 0.1, true)
+    end
+    local draggingSlider = false
+    slider.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            draggingSlider = true
+            local x = math.clamp((input.Position.X - slider.AbsolutePosition.X) / slider.AbsoluteSize.X, 0, 1)
+            updateSlider(5 + x*5)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if draggingSlider and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local x = math.clamp((input.Position.X - slider.AbsolutePosition.X) / slider.AbsoluteSize.X, 0, 1)
+            updateSlider(5 + x*5)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then draggingSlider = false end
+    end)
+
+    -- Hyper Mode
+    local hyperFrame = Instance.new("Frame")
+    hyperFrame.Size = UDim2.new(1,-40,0,40)
+    hyperFrame.Position = UDim2.new(0,20,0,280)
+    hyperFrame.BackgroundTransparency = 1
+    hyperFrame.Parent = MainPanel
+    hyperLabel = Instance.new("TextLabel")
+    hyperLabel.Size = UDim2.new(0.6,0,1,0)
+    hyperLabel.Position = UDim2.new(0,0,0,0)
+    hyperLabel.BackgroundTransparency = 1
+    hyperLabel.Text = "🔥 HYPER MODE (Roasts only)"
+    hyperLabel.TextColor3 = Color3.fromRGB(255,200,100)
+    hyperLabel.TextSize = 15
+    hyperLabel.Font = Enum.Font.GothamBold
+    hyperLabel.TextXAlignment = Enum.TextXAlignment.Left
+    hyperLabel.Parent = hyperFrame
+    hyperToggle = Instance.new("TextButton")
+    hyperToggle.Size = UDim2.new(0,60,0,30)
+    hyperToggle.Position = UDim2.new(1,-70,0,5)
+    hyperToggle.AnchorPoint = Vector2.new(1,0)
+    hyperToggle.BackgroundColor3 = Color3.fromRGB(80,80,80)
+    hyperToggle.BorderSizePixel = 0
+    hyperToggle.Text = "OFF"
+    hyperToggle.TextColor3 = Color3.fromRGB(255,255,255)
+    hyperToggle.TextSize = 14
+    hyperToggle.Font = Enum.Font.GothamBold
+    hyperToggle.Parent = hyperFrame
+    Instance.new("UICorner", hyperToggle).CornerRadius = UDim.new(0,15)
+    hyperToggle.MouseButton1Click:Connect(function()
+        hyperMode = not hyperMode
+        hyperToggle.Text = hyperMode and "ON" or "OFF"
+        hyperToggle.BackgroundColor3 = hyperMode and Color3.fromRGB(200,50,50) or themes[currentTheme].buttonBg
+    end)
+
+    -- Anti-ban label
+    antiBanLabel = Instance.new("TextLabel")
+    antiBanLabel.Size = UDim2.new(1,-40,0,30)
+    antiBanLabel.Position = UDim2.new(0,20,0,340)
+    antiBanLabel.BackgroundTransparency = 1
+    antiBanLabel.Text = "🛡️ Anti‑Ban: ENABLED"
+    antiBanLabel.TextColor3 = Color3.fromRGB(100,255,100)
+    antiBanLabel.TextSize = 14
+    antiBanLabel.Font = Enum.Font.Gotham
+    antiBanLabel.TextXAlignment = Enum.TextXAlignment.Left
+    antiBanLabel.Parent = MainPanel
+
+    -- Custom message section
+    local customFrame = Instance.new("Frame")
+    customFrame.Size = UDim2.new(1,-40,0,90)
+    customFrame.Position = UDim2.new(0,20,0,390)
+    customFrame.BackgroundTransparency = 1
+    customFrame.Parent = MainPanel
+
+    modeToggleBtn = Instance.new("TextButton")
+    modeToggleBtn.Size = UDim2.new(0.4,0,0,30)
+    modeToggleBtn.Position = UDim2.new(0,0,0,0)
+    modeToggleBtn.BackgroundColor3 = Color3.fromRGB(80,80,80)
+    modeToggleBtn.BorderSizePixel = 0
+    modeToggleBtn.Text = "Use Custom Message"
+    modeToggleBtn.TextColor3 = Color3.fromRGB(255,255,255)
+    modeToggleBtn.TextSize = 13
+    modeToggleBtn.Font = Enum.Font.GothamBold
+    modeToggleBtn.Parent = customFrame
+    Instance.new("UICorner", modeToggleBtn).CornerRadius = UDim.new(0,8)
+    modeToggleBtn.MouseButton1Click:Connect(function()
+        useCustomMessage = not useCustomMessage
+        modeToggleBtn.Text = useCustomMessage and "✅ Custom ON" or "📋 Custom OFF"
+        modeToggleBtn.BackgroundColor3 = useCustomMessage and Color3.fromRGB(0,120,200) or themes[currentTheme].buttonBg
+        if useCustomMessage then
+            showNotification("Now spamming your custom message", false)
+        else
+            showNotification("Using default message list", false)
+        end
+    end)
+
+    local messageBoxLabel = Instance.new("TextLabel")
+    messageBoxLabel.Size = UDim2.new(0.35,0,0,25)
+    messageBoxLabel.Position = UDim2.new(0,0,0,38)
+    messageBoxLabel.BackgroundTransparency = 1
+    messageBoxLabel.Text = "Your message:"
+    messageBoxLabel.TextColor3 = Color3.fromRGB(200,200,200)
+    messageBoxLabel.TextSize = 13
+    messageBoxLabel.Font = Enum.Font.Gotham
+    messageBoxLabel.TextXAlignment = Enum.TextXAlignment.Left
+    messageBoxLabel.Parent = customFrame
+
+    customMessageBox = Instance.new("TextBox")
+    customMessageBox.Size = UDim2.new(1,0,0,35)
+    customMessageBox.Position = UDim2.new(0,0,0,58)
+    customMessageBox.BackgroundColor3 = Color3.fromHex("#1A1A1A")
+    customMessageBox.BorderSizePixel = 0
+    customMessageBox.Text = "TM× MEH LUFFY PAPAJI"
+    customMessageBox.TextColor3 = Color3.fromRGB(255,255,255)
+    customMessageBox.TextSize = 14
+    customMessageBox.Font = Enum.Font.Gotham
+    customMessageBox.PlaceholderText = "Type your spam message here..."
+    customMessageBox.ClearTextOnFocus = false
+    customMessageBox.Parent = customFrame
+    Instance.new("UICorner", customMessageBox).CornerRadius = UDim.new(0,8)
+    customMessageBox:GetPropertyChangedSignal("Text"):Connect(function()
+        customMessageText = customMessageBox.Text
+    end)
+
+    -- Theme changer
+    local themeFrame = Instance.new("Frame")
+    themeFrame.Size = UDim2.new(1,-40,0,55)
+    themeFrame.Position = UDim2.new(0,20,0,500)
+    themeFrame.BackgroundTransparency = 1
+    themeFrame.Parent = MainPanel
+
+    local themeLabel = Instance.new("TextLabel")
+    themeLabel.Size = UDim2.new(1,0,0,25)
+    themeLabel.Position = UDim2.new(0,0,0,0)
+    themeLabel.BackgroundTransparency = 1
+    themeLabel.Text = "🎨 THEME"
+    themeLabel.TextColor3 = Color3.fromRGB(200,200,255)
+    themeLabel.TextSize = 16
+    themeLabel.Font = Enum.Font.GothamBold
+    themeLabel.TextXAlignment = Enum.TextXAlignment.Left
+    themeLabel.Parent = themeFrame
+
+    themeButtons = {}
+    local themeNames = {"Dark", "Light", "Blue", "Red", "Purple", "Green"}
+    local btnWidth = 0.15
+    for i, name in ipairs(themeNames) do
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(btnWidth, -5, 0, 30)
+        btn.Position = UDim2.new(0.02 + (i-1) * (btnWidth + 0.02), 0, 0, 28)
+        btn.BackgroundColor3 = themes[name].buttonBg
+        btn.BorderSizePixel = 0
+        btn.Text = name
+        btn.TextColor3 = themes[name].text
+        btn.TextSize = 12
+        btn.Font = Enum.Font.GothamBold
+        btn.Parent = themeFrame
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+        btn.MouseButton1Click:Connect(function()
+            applyTheme(name)
+        end)
+        table.insert(themeButtons, btn)
+    end
+
+    applyTheme("Dark")
+end
+
+-- ================= INITIALIZATION =================
+setupAntiBanListeners()
+createUI()
+showNotification("Luffy Spammer Loaded ✅", false)
